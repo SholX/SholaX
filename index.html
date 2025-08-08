@@ -1,0 +1,240 @@
+    <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SholaX — v2</title>
+  <style>
+    html,body{height:100%;margin:0;background:#071019;color:#fff;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+    #gameWrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}
+    canvas{width:100%;height:100%;max-width:1280px;max-height:720px;background:linear-gradient(#041226,#071426);display:block;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,0.6)}
+    #ui{position:absolute;left:18px;top:14px;font-size:14px}
+    #menu{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:linear-gradient(rgba(0,0,0,0.6),rgba(0,0,0,0.6))}
+    .btn{background:#0ea5a4;border:none;padding:10px 14px;border-radius:10px;color:#042027;font-weight:700;cursor:pointer}
+    .charRow{display:flex;gap:12px}
+    .card{background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:10px;cursor:pointer;display:flex;align-items:center;gap:10px}
+    footer{position:absolute;right:12px;bottom:10px;font-size:12px;color:#8fb0c8aa}
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <canvas id="game" width="1280" height="720"></canvas>
+    <div id="ui"></div>
+
+    <div id="menu">
+      <h1 style="margin:0">SholaX <span style="font-size:14px;opacity:.9">v2 — Classic Shooter</span></h1>
+      <div style="color:#cfe8ff;max-width:760px;text-align:center">Choose a character — Madking is balanced, Maryam El-Yakub X is faster. Collect tokens to upgrade weapons. Defeat minions and beat the boss each wave.</div>
+      <div class="charRow">
+        <div id="pick-mad" class="card"><div style="width:40px;height:40;border-radius:6px;background:#3b2b24;display:flex;align-items:center;justify-content:center">M</div><div><b>Madking</b><div style="font-size:12px;opacity:.8">Balanced</div></div></div>
+        <div id="pick-mary" class="card"><div style="width:40px;height:40;border-radius:6px;background:#2b3b24;display:flex;align-items:center;justify-content:center">F</div><div><b>Maryam El-Yakub X</b><div style="font-size:12px;opacity:.8">Faster</div></div></div>
+      </div>
+      <div style="display:flex;gap:10px;">
+        <button id="startBtn" class="btn">Start Game</button>
+        <button id="helpBtn" class="btn" style="background:#7dd3fc">How to play</button>
+      </div>
+    </div>
+
+    <footer>SholaX — play in landscape for best results</footer>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const ui = document.getElementById('ui');
+  const menu = document.getElementById('menu');
+  const pickMad = document.getElementById('pick-mad');
+  const pickMary = document.getElementById('pick-mary');
+  const startBtn = document.getElementById('startBtn');
+  const helpBtn = document.getElementById('helpBtn');
+
+  let W = canvas.width, H = canvas.height;
+  let mouse = {x:W/2,y:H/2,down:false};
+  let keys = {};
+  let player = null, bullets = [], enemies = [], tokens = [], particles = [], boss = null;
+  let wave = 1, score = 0, time = 0;
+  let lastShot = 0;
+  let selected = 'Madking';
+
+  pickMad.onclick = ()=> { selected='Madking'; pickMad.style.boxShadow='0 6px 18px rgba(0,0,0,0.5)'; pickMary.style.boxShadow='none'; };
+  pickMary.onclick = ()=> { selected='Maryam El-Yakub X'; pickMary.style.boxShadow='0 6px 18px rgba(0,0,0,0.5)'; pickMad.style.boxShadow='none'; };
+  helpBtn.onclick = ()=> alert('Move: WASD/Arrows. Aim with mouse. Left click to shoot. Collect tokens to unlock weapons. E to buy when you have tokens.');
+
+  startBtn.onclick = ()=> { menu.style.display='none'; startGame(); };
+
+  window.addEventListener('resize', ()=>{ /* keep canvas resolution stable */ });
+  canvas.addEventListener('mousemove', e=>{
+    const r = canvas.getBoundingClientRect();
+    mouse.x = (e.clientX-r.left)*(canvas.width/r.width); mouse.y = (e.clientY-r.top)*(canvas.height/r.height);
+  });
+  canvas.addEventListener('mousedown', ()=>mouse.down=true);
+  window.addEventListener('mouseup', ()=>mouse.down=false);
+  window.addEventListener('keydown', e=> keys[e.key.toLowerCase()]=true );
+  window.addEventListener('keyup', e=> keys[e.key.toLowerCase()]=false );
+
+  function rand(a,b){ return Math.random()*(b-a)+a; }
+  function dist(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return Math.sqrt(dx*dx+dy*dy); }
+
+  const base = { x:W/2, y:H-120, r:18, speed:3.6, hp:100, maxHp:100, tokens:0, score:0, kills:0, weaponTier:0 };
+
+  function startGame(){
+    player = JSON.parse(JSON.stringify(base));
+    player.name = selected;
+    if(player.name.startsWith('Mad')){ player.speed=3.6; player.fireDelay=380; }
+    else { player.speed=4.0; player.fireDelay=260; }
+    bullets=[]; enemies=[]; tokens=[]; particles=[]; boss=null; wave=1; score=0; spawnWave(wave);
+    loop();
+  }
+
+  function spawnWave(n){
+    const count = Math.min(6 + n*2, 40);
+    for(let i=0;i<count;i++){
+      enemies.push({ x: rand(40,W-40), y: rand(-500,-50), r: 14, hp: 10 + Math.floor(n*1.8), speed: 0.6 + Math.random()*0.9, type:'minion' });
+    }
+  }
+
+  function spawnBoss(){ boss = { x:W/2, y:-180, r:70, hp: 120 + wave*80, timer:0 }; }
+
+  function tryShoot(now){
+    if(!mouse.down) return;
+    const delay = player.fireDelay || 350;
+    if(now - lastShot < delay) return;
+    lastShot = now;
+    const angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+    if(player.weaponTier === 0){
+      bullets.push({x:player.x + Math.cos(angle)*player.r, y:player.y + Math.sin(angle)*player.r, vx:Math.cos(angle)*7, vy:Math.sin(angle)*7, dmg:8});
+    } else if(player.weaponTier === 1){
+      for(let i=-2;i<=2;i++){ const a = angle + i*0.16; bullets.push({x:player.x + Math.cos(a)*player.r, y:player.y + Math.sin(a)*player.r, vx:Math.cos(a)*8, vy:Math.sin(a)*8, dmg:6}); }
+    } else {
+      bullets.push({x:player.x + Math.cos(angle)*player.r, y:player.y + Math.sin(angle)*player.r, vx:Math.cos(angle)*11, vy:Math.sin(angle)*11, dmg:12});
+    }
+  }
+
+  function spawnToken(x,y){ tokens.push({x,y,r:8}); }
+
+  function explode(x,y,count){
+    for(let i=0;i<count;i++){ particles.push({ x, y, vx: rand(-3,3), vy: rand(-3,3), life: rand(300,900), size: rand(2,6) }); }
+  }
+
+  function update(dt, now){
+    if(!player) return;
+    if(keys['w']||keys['arrowup']) player.y -= player.speed;
+    if(keys['s']||keys['arrowdown']) player.y += player.speed;
+    if(keys['a']||keys['arrowleft']) player.x -= player.speed;
+    if(keys['d']||keys['arrowright']) player.x += player.speed;
+    player.x = Math.max(20, Math.min(W-20, player.x));
+    player.y = Math.max(20, Math.min(H-20, player.y));
+    tryShoot(now);
+
+    for(let i=bullets.length-1;i>=0;i--){
+      const b=bullets[i]; b.x+=b.vx; b.y+=b.vy;
+      if(b.x<-30||b.x>W+30||b.y<-30||b.y>H+30){ bullets.splice(i,1); continue; }
+      for(let j=enemies.length-1;j>=0;j--){
+        const e=enemies[j]; const dx=b.x-e.x, dy=b.y-e.y;
+        if(dx*dx+dy*dy < (e.r+3)*(e.r+3)){ e.hp -= b.dmg; bullets.splice(i,1);
+          if(e.hp<=0){ explode(e.x,e.y,8); spawnToken(e.x,e.y); player.score +=10; player.kills++; enemies.splice(j,1);
+            if(player.kills >= 6 + wave*2 && !boss) spawnBoss();
+          }
+          break;
+        }
+      }
+      if(boss){ const dx=b.x-boss.x, dy=b.y-boss.y; if(dx*dx+dy*dy < (boss.r)*(boss.r)){ boss.hp -= b.dmg; bullets.splice(i,1); if(boss.hp<=0){ explode(boss.x,boss.y,40); boss=null; wave++; player.tokens += Math.max(1, Math.floor(2+wave/2)); spawnWave(wave); } } }
+    }
+
+    for(let i=enemies.length-1;i>=0;i--){
+      const e=enemies[i];
+      const angle = Math.atan2(player.y - e.y, player.x - e.x);
+      e.x += Math.cos(angle) * e.speed * 0.7;
+      e.y += (0.4 + e.speed);
+      if(dist(e, player) < e.r + player.r){ player.hp -= 8; explode(player.x + rand(-10,10), player.y + rand(-10,10),6); enemies.splice(i,1); if(player.hp<=0) { player=null; } }
+      if(e.y > H + 100) enemies.splice(i,1);
+    }
+
+    if(boss){
+      boss.timer += dt;
+      if(boss.y < 130) boss.y += 1.2;
+      else {
+        if(boss.timer > 1800){
+          for(let a=-2;a<=2;a++){
+            const ang = Math.atan2(player.y-boss.y, player.x-boss.x) + a*0.25;
+            enemies.push({x:boss.x + Math.cos(ang)*boss.r, y:boss.y + Math.sin(ang)*boss.r, r:9, hp:6, speed:2.4, type:'spawned'});
+          }
+          boss.timer = 0;
+        }
+      }
+      if(dist(boss, player) < boss.r + player.r){ player.hp -= 18; player.x = Math.max(40, player.x - 40); if(player.hp<=0) player=null; }
+    }
+
+    for(let i=tokens.length-1;i>=0;i--){
+      const t=tokens[i];
+      if(dist(t, player) < t.r + player.r){
+        player.tokens += 1; player.score += 5; tokens.splice(i,1);
+        if(player.tokens >= 15) player.weaponTier = 2;
+        else if(player.tokens >= 5) player.weaponTier = Math.max(player.weaponTier,1);
+      }
+    }
+
+    for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.x+=p.vx; p.y+=p.vy; p.life-=dt; if(p.life<=0) particles.splice(i,1); }
+
+    if(Math.random() < 0.003) spawnToken(rand(40,W-40), rand(60,H-120));
+    if(bullets.length > 500) bullets.splice(0, bullets.length-200);
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    for(let i=0;i<80;i++){ ctx.fillStyle='rgba(255,255,255,0.02)'; ctx.fillRect((i*53)%W, (i*31*1.3)%H, 1, 1); }
+    ctx.fillStyle='#05212d'; ctx.fillRect(0,H-90,W,90);
+
+    for(const t of tokens){ ctx.beginPath(); ctx.fillStyle='gold'; ctx.arc(t.x,t.y,t.r,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#4a2f00'; ctx.fillRect(t.x-2,t.y-1,4,2); }
+
+    for(const e of enemies){ ctx.fillStyle = e.type === 'spawned' ? '#8b2b2b' : '#6b9bb2'; ctx.beginPath(); ctx.arc(e.x,e.y,e.r,0,Math.PI*2); ctx.fill(); ctx.fillStyle='rgba(0,0,0,0.15)'; ctx.fillRect(e.x-10, e.y+e.r+4, 20*(e.hp/(10+wave*1.8)), 4); }
+
+    if(boss){ ctx.beginPath(); ctx.fillStyle='#6d2b6d'; ctx.arc(boss.x,boss.y,boss.r,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#111'; ctx.fillRect(120,20, W-240, 18); ctx.fillStyle='#ff5577'; ctx.fillRect(120,20, (W-240)*Math.max(0,boss.hp)/(120 + wave*80), 18); ctx.fillStyle='#fff'; ctx.font='14px sans-serif'; ctx.fillText('BOSS', 130,35); }
+
+    for(const b of bullets){ ctx.beginPath(); ctx.fillStyle='#fff'; ctx.arc(b.x,b.y,3,0,Math.PI*2); ctx.fill(); }
+
+    if(player){
+      ctx.beginPath(); ctx.fillStyle='#3b2b24'; ctx.arc(player.x, player.y-6, player.r*0.7, 0, Math.PI*2); ctx.fill(); ctx.fillStyle = player.name && player.name.startsWith('Mad') ? '#1d6b9a' : '#8b5cf6'; ctx.fillRect(player.x-player.r, player.y-4, player.r*2, player.r*1.7);
+      ctx.fillStyle='rgba(255,255,255,0.95)'; ctx.font='16px sans-serif'; ctx.fillText(player.name, player.x - 36, player.y - player.r - 10);
+    } else {
+      ctx.fillStyle='white'; ctx.font='28px sans-serif'; ctx.fillText('Game Over — refresh to play again', W/2 - 220, H/2);
+    }
+
+    for(const p of particles){ ctx.globalAlpha = Math.max(0, Math.min(1, p.life/900)); ctx.fillStyle='#ffd27a'; ctx.fillRect(p.x, p.y, p.size, p.size); ctx.globalAlpha = 1; }
+
+    ui.innerHTML = `<div><b>HP</b>: ${player?Math.round(player.hp):0} / ${player?player.maxHp:0} &nbsp; <b>TOKENS</b>: ${player?player.tokens:0} &nbsp; <b>SCORE</b>: ${player?player.score:0} &nbsp; <b>WAVE</b>: ${wave}</div>
+    <div style="opacity:.9;font-size:12px">Weapon: ${player? (player.weaponTier===0? 'Pistol' : player.weaponTier===1? 'Shotgun' : 'Rifle') : '--'}</div>`;
+
+    ctx.beginPath(); ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.moveTo(mouse.x-8,mouse.y); ctx.lineTo(mouse.x+8,mouse.y); ctx.moveTo(mouse.x,mouse.y-8); ctx.lineTo(mouse.x,mouse.y+8); ctx.stroke();
+  }
+
+  function loop(now=performance.now()){
+    if(!player){ draw(); return; }
+    const dt = 16;
+    time += dt;
+    update(dt, now);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // keyboard purchase
+  window.addEventListener('keydown', e=>{
+    if(e.key.toLowerCase() === 'e' && player){
+      if(player.tokens >= 15){ player.weaponTier = 2; alert('Rifle unlocked!'); }
+      else if(player.tokens >= 5 && player.weaponTier < 1){ player.weaponTier = 1; alert('Shotgun unlocked!'); }
+      else if(!player) {}
+    }
+    if(['1','2','3'].includes(e.key) && player){
+      if(e.key==='1') player.weaponTier=0;
+      if(e.key==='2') player.weaponTier=1;
+      if(e.key==='3') player.weaponTier=2;
+    }
+    if(e.key === ' ' && player){ mouse.down = true; tryShoot(performance.now()); mouse.down=false; } // space to shoot for keyboard test
+  });
+
+  // initial highlight
+  pickMad.style.boxShadow='0 6px 18px rgba(0,0,0,0.5)';
+})();
+</script>
+</body>
+</html>
